@@ -336,7 +336,11 @@ def run_conversation(
     state.revision += 1
     key = event_id or f"request:{state.request_id}:{state.revision}"
     current = vault.stage(key, order)
-    state.proposal_id = current.id
+    if current.id.startswith("GRAPH-PO-"):
+        state.purchasing = False
+        state.proposal_id = None
+    else:
+        state.proposal_id = current.id
     vault.save_conversation(conversation_id, state.model_dump_json())
     detail = (
         f"Prepared {state.qty:g} units of {state.item} from {chosen.supplier}, "

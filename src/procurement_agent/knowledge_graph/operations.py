@@ -1,7 +1,6 @@
 """Authoritative graph state and atomic direct purchase creation."""
 
 import hashlib
-import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,11 +36,6 @@ class GraphVault:
             return row["body"] if row else None
 
     def save_conversation(self, conversation_id: str, state_json: str) -> None:
-        state = json.loads(state_json)
-        if str(state.get("proposal_id", "")).startswith("GRAPH-PO-"):
-            state["purchasing"] = False
-            state["proposal_id"] = None
-            state_json = json.dumps(state)
         with self.driver.session(database=self.database) as s:
             s.run(
                 "MERGE (c:ProcurementContext {id:$id}) SET c.body=$body",

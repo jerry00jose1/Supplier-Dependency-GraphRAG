@@ -10,7 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from procurement_agent.agent.conversation import INTENT_RULES, BuyerIntent
-from procurement_agent.domain.orders import OrderVault
+from procurement_agent.knowledge_graph.conversation import Context
 
 OrderStatus = Literal[
     "Open",
@@ -31,6 +31,20 @@ _VALID_STATUSES = {
     "to receive and bill": "To Receive and Bill",
     "cancelled": "Cancelled",
 }
+
+
+class ThreadState(BaseModel):
+    """Unified per-thread Slack state stored in a single Neo4j ProcurementContext node."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    router: dict[str, Any] = Field(default_factory=dict)
+    procurement: str | None = None
+    graph: Context = Field(default_factory=Context)
+
+    @classmethod
+    def from_json(cls, raw: str | None) -> ThreadState:
+        return cls.model_validate_json(raw) if raw else cls()
 
 
 class Route(BaseModel):
@@ -127,17 +141,17 @@ Buyer intent extraction rules for ProcurementAssistant:
 
 
 def route_question(
-    model: Any, vault: OrderVault, key: str, text: str,
+    model: Any, thread_state: ThreadState, text: str,
 ) -> tuple[Route, dict[str, Any]]:
-    prior = json.loads(vault.conversation("router:" + key) or "{}")
+    prior = thread_state.router
     result = model.bind_tools(
         [QueryOrders, InvestigateDependencies, ProcurementAssistant], parallel_tool_calls=False,
     ).invoke([
         SystemMessage(content=RULES),
         HumanMessage(content=json.dumps({
             "question": text, "previous": prior,
-            "procurement_context": vault.conversation(key),
-            "graph_context": vault.conversation("graph:" + key),
+            "procurement_context": thread_state.procurement,
+            "graph_context": thread_state.graph.model_dump_json(),
         })),
     ])
     calls = result.tool_calls

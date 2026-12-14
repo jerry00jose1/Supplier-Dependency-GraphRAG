@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import threading
 from datetime import datetime
@@ -17,7 +16,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from procurement_agent.agent.conversation import BuyerIntent
 from procurement_agent.agent.model import openai_chat_model
 from procurement_agent.config import Settings, get_settings
-from procurement_agent.domain.orders import OrderVault
+from procurement_agent.domain.orders import DraftPurchaseOrder, OrderVault, StoredProposal
 from procurement_agent.knowledge_graph.conversation import Context, GraphConversation, Reply
 from procurement_agent.knowledge_graph.demo import ROOT
 from procurement_agent.knowledge_graph.operations import ACTIVE, GraphVault
@@ -25,8 +24,25 @@ from procurement_agent.knowledge_graph.procurement import load_graph_evidence
 from procurement_agent.knowledge_graph.retrieval import GraphReader, demo_aliases
 from procurement_agent.knowledge_graph.store import GraphSettings
 from procurement_agent.slack.item_reply import ItemReply, reply_to_text
-from procurement_agent.slack.router import order_answer, route_question
+from procurement_agent.slack.router import ThreadState, order_answer, route_question
 from procurement_agent.slack.storage import ThreadStore, slack_text
+
+
+class _ScopedVault:
+    """In-turn OrderVault adapter backed by the already-loaded ThreadState."""
+
+    def __init__(self, vault: OrderVault, state: ThreadState) -> None:
+        self._vault = vault
+        self._state = state
+
+    def conversation(self, conversation_id: str) -> str | None:
+        return self._state.procurement
+
+    def save_conversation(self, conversation_id: str, state_json: str) -> None:
+        self._state.procurement = state_json
+
+    def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal:
+        return self._vault.stage(idempotency_key, order)
 
 
 class _KeyedLocks:
@@ -102,10 +118,9 @@ def main() -> None:
         event_id = f"{event['channel']}:{event['ts']}"
         if receipts.seen(event_id):
             return
-        if vault.conversation(conversation_id) is None:
-            command_context = vault.conversation(conversation_key(channel, "", root_ts))
-            if command_context:
-                vault.save_conversation(conversation_id, command_context)
+        saved = vault.conversation(conversation_id)
+        if saved is None:
+            saved = vault.conversation(conversation_key(channel, "", root_ts))
         reply = _unified_answer(
             settings,
             vault,
@@ -114,6 +129,7 @@ def main() -> None:
             str(event.get("text") or ""),
             conversation_id,
             event_id=event_id,
+            initial_state=ThreadState.from_json(saved),
         )
         if not receipts.reserve(
             event_id,
@@ -152,13 +168,19 @@ def _unified_answer(
     conversation_id: str,
     *,
     event_id: str | None = None,
+    initial_state: ThreadState | None = None,
 ) -> ItemReply:
     try:
-        route, state = route_question(model, vault, conversation_id, text)
+        thread_state = (
+            initial_state
+            if initial_state is not None
+            else ThreadState.from_json(vault.conversation(conversation_id))
+        )
+        route, state = route_question(model, thread_state, text)
         if route.workflow == "procurement":
             reply = _answer(
                 settings,
-                vault,
+                _ScopedVault(vault, thread_state),
                 model,
                 text,
                 conversation_id=conversation_id,
@@ -173,13 +195,8 @@ def _unified_answer(
                 reader = GraphReader(
                     driver, GraphSettings().database, ACTIVE, demo_aliases(ROOT)
                 )
-                previous = Context.model_validate_json(
-                    vault.conversation("graph:" + conversation_id) or "{}"
-                )
-                result = GraphConversation(reader, model).answer(text, previous)
-                vault.save_conversation(
-                    "graph:" + conversation_id, result.context.model_dump_json()
-                )
+                result = GraphConversation(reader, model).answer(text, thread_state.graph)
+                thread_state.graph = result.context
                 answer = "Synthetic dependency demo investigation:\n" + result.text
             escaped = slack_text(answer)
             chunks = [escaped[i : i + 2900] for i in range(0, len(escaped), 2900)]
@@ -193,7 +210,8 @@ def _unified_answer(
                 None,
                 None,
             )
-        vault.save_conversation("router:" + conversation_id, json.dumps(state))
+        thread_state.router = state
+        vault.save_conversation(conversation_id, thread_state.model_dump_json())
         return reply
     except Exception:
         logging.getLogger(__name__).exception("Unified Slack request failed")

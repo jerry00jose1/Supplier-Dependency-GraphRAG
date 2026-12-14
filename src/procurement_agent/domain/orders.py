@@ -201,11 +201,6 @@ class InMemoryVault:
         return self.conversations.get(conversation_id)
 
     def save_conversation(self, conversation_id: str, state_json: str) -> None:
-        state = json.loads(state_json)
-        if str(state.get("proposal_id", "")).startswith("GRAPH-PO-"):
-            state["purchasing"] = False
-            state["proposal_id"] = None
-            state_json = json.dumps(state)
         self.conversations[conversation_id] = state_json
 
     def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal:
