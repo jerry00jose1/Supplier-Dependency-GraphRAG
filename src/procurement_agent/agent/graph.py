@@ -1,8 +1,7 @@
 """LangGraph orchestration for bounded investigation and validated purchase preparation.
 
 Research tools can read evidence and remember shortlists, but cannot stage or execute
-a purchase. Only the purchase branch can call the existing proposal validator.
-ERP execution remains exclusively in the approval-button handlers.
+a purchase. Only the purchase branch can call the direct Neo4j order writer.
 """
 
 from __future__ import annotations

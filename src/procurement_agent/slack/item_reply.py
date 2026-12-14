@@ -21,8 +21,6 @@ class ItemReply:
     text: str
     blocks: list[dict[str, Any]] | None
     proposal_id: str | None
-    slack_channel: str | None
-    slack_ts: str | None
 
 
 def reply_to_text(
@@ -63,26 +61,24 @@ def reply_to_text(
             event_id=event_id,
             intent=intent,
         )
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Buyer request failed")
-        return _say("I could not complete that request. Check order history before retrying.")
+        return _say(str(exc) or type(exc).__name__)
     if filed is None:
         return _say(decision or "Name an item this company has purchased, for example S-66100.")
     stored = filed.stored
     if stored.erp_document_name and stored.erp_document_name.startswith("GRAPH-PO-"):
+        lines_summary = "; ".join(
+            f"{line.qty:g} × {line.item_code}, unit price {line.rate:g} {stored.payload.currency}"
+            for line in stored.payload.items
+        )
         return ItemReply(
             f"Created order {stored.erp_document_name} in Neo4j.\n"
-            f"{stored.payload.supplier}: "
-            f"{stored.payload.items[0].qty:g} × "
-            f"{stored.payload.items[0].item_code}, "
-            f"unit price {stored.payload.items[0].rate:g} "
-            f"{stored.payload.currency}, "
+            f"{stored.payload.supplier}: {lines_summary}, "
             f"due {stored.payload.schedule_date}.\n"
             "Recorded in this application; not sent to a supplier.",
             None,
             stored.id,
-            None,
-            None,
         )
     if stored.erp_document_name:
         return _say(f"Already created {stored.erp_document_name}. No second purchase order.")
@@ -90,4 +86,4 @@ def reply_to_text(
 
 
 def _say(text: str) -> ItemReply:
-    return ItemReply(text, None, None, None, None)
+    return ItemReply(text, None, None)

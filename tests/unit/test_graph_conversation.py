@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from procurement_agent.knowledge_graph.conversation import (
     Context,
@@ -100,11 +98,9 @@ def test_citation_and_coverage_validation_falls_back_to_actual_facts() -> None:
         )
     ]
     model = Mock()
-    model.invoke.return_value = AIMessage(
-        content=json.dumps(
-            {"statements": [{"text": "Invented explanation", "citations": ["E999"]}]}
-        )
-    )
+    model.with_structured_output.return_value.invoke.return_value = {
+        "statements": [{"text": "Invented explanation", "citations": ["E999"]}]
+    }
     reply = GraphConversation(reader(), model).explain("What about D?", Context(), evidence, False)
     assert reply.status == "fallback"
     assert "Invented explanation" not in reply.text
@@ -113,7 +109,7 @@ def test_citation_and_coverage_validation_falls_back_to_actual_facts() -> None:
 
 def test_malformed_plan_requests_clarification() -> None:
     model = Mock()
-    model.invoke.return_value = AIMessage(content="not JSON")
+    model.with_structured_output.return_value.invoke.side_effect = ValueError("not JSON")
     reply = GraphConversation(reader(), model).answer("Investigate Facility X")
     assert reply.status == "clarify"
 
@@ -155,9 +151,9 @@ def test_omitted_critical_evidence_triggers_fallback() -> None:
         Evidence(id="E2", kind="dependency", facts=facts),
     ]
     model = Mock()
-    model.invoke.return_value = AIMessage(
-        content=json.dumps({"statements": [{"text": "Only one finding", "citations": ["E1"]}]})
-    )
+    model.with_structured_output.return_value.invoke.return_value = {
+        "statements": [{"text": "Only one finding", "citations": ["E1"]}]
+    }
     reply = GraphConversation(reader(), model).explain("Explain", Context(), evidence, False)
     assert reply.status == "fallback"
     assert "[E2]" in reply.text

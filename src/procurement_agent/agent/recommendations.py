@@ -64,7 +64,7 @@ def recommend(
         return SupplierDecision(
             explanation=(
                 "I cannot establish the cheapest option until the currencies and "
-                "purchase units are comparable. Confirm both in ERPNext."
+                "purchase units are comparable. Confirm both before ordering."
             ),
             options=[],
         )

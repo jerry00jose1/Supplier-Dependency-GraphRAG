@@ -324,8 +324,8 @@ def run_conversation(
         state.supplier = chosen.supplier
     if state.item:
         state.context_item = state.item
-    vault.save_conversation(conversation_id, state.model_dump_json())
     if missing:
+        vault.save_conversation(conversation_id, state.model_dump_json())
         prefix = f"{recommendation_text}\n\n" if recommendation_text else ""
         return prefix + " ".join(missing), None
 
@@ -335,13 +335,9 @@ def run_conversation(
     )
     state.revision += 1
     key = event_id or f"request:{state.request_id}:{state.revision}"
-    current = vault.stage(key, order)
-    if current.id.startswith("GRAPH-PO-"):
-        state.purchasing = False
-        state.proposal_id = None
-    else:
-        state.proposal_id = current.id
-    vault.save_conversation(conversation_id, state.model_dump_json())
+    state.purchasing = False
+    state.proposal_id = None
+    current = vault.stage(key, order, conversation=(conversation_id, state.model_dump_json()))
     detail = (
         f"Prepared {state.qty:g} units of {state.item} from {chosen.supplier}, "
         f"required by {state.required_by.isoformat()}. "
@@ -349,7 +345,7 @@ def run_conversation(
     )
     if recommendation_text:
         detail = recommendation_text + "\n\n" + detail
-    return detail, FiledPurchase(current, not bool(current.slack_channel and current.slack_ts))
+    return detail, FiledPurchase(current)
 
 
 _CAPABILITIES = """I couldn't answer that.

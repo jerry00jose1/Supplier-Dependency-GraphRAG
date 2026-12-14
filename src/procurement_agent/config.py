@@ -25,10 +25,7 @@ class Settings(BaseSettings):
     app_log_level: str = "INFO"
     app_timezone: str = "Europe/Berlin"
 
-    erpnext_base_url: str = "http://localhost:8080"
-    erpnext_site: str = "frontend"
-
-    llm_provider: Literal["openai", "deepseek", "anthropic", "gemini"] = "openai"
+    llm_provider: Literal["openai"] = "openai"
     llm_model: str = "gpt-4.1-mini"
     openai_api_key: SecretStr | None = None
 

@@ -20,20 +20,24 @@ from procurement_agent.domain.orders import DraftPurchaseOrder, OrderVault, Stor
 from procurement_agent.knowledge_graph.conversation import Context, GraphConversation, Reply
 from procurement_agent.knowledge_graph.demo import ROOT
 from procurement_agent.knowledge_graph.operations import ACTIVE, GraphVault
-from procurement_agent.knowledge_graph.procurement import load_graph_evidence
+from procurement_agent.knowledge_graph.procurement import load_graph_evidence, order_answer
 from procurement_agent.knowledge_graph.retrieval import GraphReader, demo_aliases
 from procurement_agent.knowledge_graph.store import GraphSettings
 from procurement_agent.slack.item_reply import ItemReply, reply_to_text
-from procurement_agent.slack.router import ThreadState, order_answer, route_question
+from procurement_agent.slack.router import ThreadState, route_question
 from procurement_agent.slack.storage import ThreadStore, slack_text
 
 
 class _ScopedVault:
     """In-turn OrderVault adapter backed by the already-loaded ThreadState."""
 
-    def __init__(self, vault: OrderVault, state: ThreadState) -> None:
+    def __init__(
+        self, vault: OrderVault, state: ThreadState, router_state: dict[str, Any]
+    ) -> None:
         self._vault = vault
         self._state = state
+        self._router_state = router_state
+        self.committed = False
 
     def conversation(self, conversation_id: str) -> str | None:
         return self._state.procurement
@@ -41,7 +45,24 @@ class _ScopedVault:
     def save_conversation(self, conversation_id: str, state_json: str) -> None:
         self._state.procurement = state_json
 
-    def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal:
+    def stage(
+        self,
+        idempotency_key: str,
+        order: DraftPurchaseOrder,
+        *,
+        conversation: tuple[str, str] | None = None,
+    ) -> StoredProposal:
+        if conversation is not None:
+            cid, body = conversation
+            self._state.procurement = body
+            self._state.router = self._router_state
+            stored = self._vault.stage(
+                idempotency_key,
+                order,
+                conversation=(cid, self._state.model_dump_json()),
+            )
+            self.committed = True
+            return stored
         return self._vault.stage(idempotency_key, order)
 
 
@@ -177,10 +198,12 @@ def _unified_answer(
             else ThreadState.from_json(vault.conversation(conversation_id))
         )
         route, state = route_question(model, thread_state, text)
+        committed = False
         if route.workflow == "procurement":
+            scoped = _ScopedVault(vault, thread_state, state)
             reply = _answer(
                 settings,
-                _ScopedVault(vault, thread_state),
+                scoped,
                 model,
                 text,
                 conversation_id=conversation_id,
@@ -188,6 +211,7 @@ def _unified_answer(
                 event_id=event_id,
                 intent=route.intent,
             )
+            committed = scoped.committed
         else:
             if route.workflow == "orders":
                 answer = order_answer(driver, GraphSettings().database, ACTIVE, state)
@@ -207,22 +231,14 @@ def _unified_answer(
                     for chunk in chunks[:45]
                 ],
                 None,
-                None,
-                None,
             )
-        thread_state.router = state
-        vault.save_conversation(conversation_id, thread_state.model_dump_json())
+        if not committed:
+            thread_state.router = state
+            vault.save_conversation(conversation_id, thread_state.model_dump_json())
         return reply
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Unified Slack request failed")
-        return ItemReply(
-            "I could not complete that request. Please retry with a supplier name, "
-            "purchase order ID, or item code. Check order history before retrying.",
-            None,
-            None,
-            None,
-            None,
-        )
+        return ItemReply(str(exc) or type(exc).__name__, None, None)
 
 
 def _answer(
@@ -237,18 +253,12 @@ def _answer(
     intent: BuyerIntent | None = None,
 ) -> ItemReply:
     if not text.strip():
-        return ItemReply("Name an item, for example: I need S-66100", None, None, None, None)
+        return ItemReply("Name an item, for example: I need S-66100", None, None)
     try:
         source = load_graph_evidence(driver)
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Graph evidence lookup failed")
-        return ItemReply(
-            "Graph evidence is unavailable. Run make graph-sync or try again shortly.",
-            None,
-            None,
-            None,
-            None,
-        )
+        return ItemReply(str(exc) or type(exc).__name__, None, None)
     reply = reply_to_text(
         vault,
         text,
@@ -265,8 +275,6 @@ def _answer(
         f"Graph evidence refreshed {source.refreshed}.\n\n" + reply.text,
         reply.blocks,
         reply.proposal_id,
-        reply.slack_channel,
-        reply.slack_ts,
     )
 
 

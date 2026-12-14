@@ -19,9 +19,9 @@ def build_demo(root: Path = ROOT) -> Snapshot:
     nodes: dict[str, Node] = {}
     edges: set[tuple[str, Relation, str]] = set()
 
-    def node(label: Label, code: str, origin: Literal["mizan", "synthetic"],
+    def node(label: Label, entity_code: str, origin: Literal["mizan", "synthetic"],
              source: str, **props: Any) -> str:
-        identifier = f"{origin}:{label}:{code}"
+        identifier = f"{origin}:{label}:{entity_code}"
         candidate = Node(id=identifier, label=label, origin=origin, source=source, properties=props)
         if identifier in nodes and nodes[identifier] != candidate:
             raise ValueError(f"Conflicting records for {identifier}")
@@ -47,7 +47,7 @@ def build_demo(root: Path = ROOT) -> Snapshot:
     item_row = next(r for r in rows("DimItem.csv") if r["ItemCode"] == scenario["item_code"])
     item = node("Item", item_row["ItemCode"], "mizan",
                 f"data/mizan/DimItem.csv#ItemCode={item_row['ItemCode']}",
-                name=item_row["ItemName"], uom=item_row["UnitOfMeasure"])
+                code=item_row["ItemCode"], name=item_row["ItemName"], uom=item_row["UnitOfMeasure"])
     uom = item_row["UnitOfMeasure"]
     # Preserve source line identity and prices. Each projected order may be partial.
     history = [r for r in rows("FactPOLine.csv")

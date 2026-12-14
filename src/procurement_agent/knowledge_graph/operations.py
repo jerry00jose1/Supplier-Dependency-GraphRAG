@@ -1,7 +1,6 @@
 """Authoritative graph state and atomic direct purchase creation."""
 
 import hashlib
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,6 @@ from procurement_agent.knowledge_graph.demo import ROOT, build_demo
 from procurement_agent.knowledge_graph.store import GraphSettings
 
 ACTIVE = "procurement:active"
-_NEED_BY = re.compile(r"need_by:(\d{4}-\d{2}-\d{2})")
 _SUPPLIER_MAP = {
     "mizan:Supplier:SUP0065": "erpnext:frontend:Supplier:Jebel Services LLC 065",
     "mizan:Supplier:SUP0066": "erpnext:frontend:Supplier:Barakah Logistics LLC 066",
@@ -43,23 +41,45 @@ class GraphVault:
                 body=state_json,
             ).consume()
 
-    def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal:
+    def stage(
+        self,
+        idempotency_key: str,
+        order: DraftPurchaseOrder,
+        *,
+        conversation: tuple[str, str] | None = None,
+    ) -> StoredProposal:
         if not idempotency_key.strip():
             raise ValueError("A stable Slack event identifier is required")
         name = "GRAPH-PO-" + hashlib.sha256(idempotency_key.encode()).hexdigest()[:20].upper()
         with self.driver.session(database=self.database) as s:
-            s.execute_write(self._create, name, order)
+            s.execute_write(self._create, name, order, conversation)
         return StoredProposal(
-            name, idempotency_key, "executed", order, order.fingerprint(), None, name, None, None
+            id=name,
+            idempotency_key=idempotency_key,
+            status="executed",
+            payload=order,
+            payload_hash=order.fingerprint(),
+            erp_document_name=name,
         )
 
-    def _create(self, tx: Any, name: str, order: DraftPurchaseOrder) -> None:
+    def _create(
+        self,
+        tx: Any,
+        name: str,
+        order: DraftPurchaseOrder,
+        conversation: tuple[str, str] | None = None,
+    ) -> None:
         marker = tx.run(
-            "MATCH (p:GraphProjection {id:$id}) "
-            "SET p.lock=coalesce(p.lock,0)+1 RETURN p.snapshot AS snapshot",
+            "MATCH (p:GraphProjection {id:$id}) RETURN p.snapshot AS snapshot",
             id=ACTIVE,
         ).single(strict=True)
         snapshot = marker["snapshot"]
+        if conversation is not None:
+            tx.run(
+                "MERGE (c:ProcurementContext {id:$id}) SET c.body=$body",
+                id=conversation[0],
+                body=conversation[1],
+            ).consume()
         existing = tx.run(
             "MATCH (o:PurchaseOrder {snapshot:$s,name:$name}) RETURN o.name", s=snapshot, name=name
         ).single()
@@ -92,10 +112,10 @@ class GraphVault:
         ).consume()
         for index, line in enumerate(order.items):
             item = tx.run(
-                "MATCH (i:Item {snapshot:$s}) WHERE i.id ENDS WITH $suffix "
+                "MATCH (i:Item {snapshot:$s, code:$code}) "
                 "RETURN i.key AS key,i.uom AS uom,i.name AS item_name",
                 s=snapshot,
-                suffix=":Item:" + line.item_code,
+                code=line.item_code,
             ).single(strict=True)
             line_name = f"{name}-{index + 1}"
             due = str(order.schedule_date)
@@ -172,11 +192,15 @@ def main() -> None:
     graph = GraphSettings()
     with graph.driver() as driver, driver.session(database=graph.database) as s:
         for stmt in [
+            "CREATE CONSTRAINT graph_entity_key IF NOT EXISTS "
+            "FOR (n:GraphEntity) REQUIRE n.key IS UNIQUE",
+            "CREATE CONSTRAINT graph_snapshot_id IF NOT EXISTS "
+            "FOR (n:GraphSnapshot) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT procurement_context_id IF NOT EXISTS "
             "FOR (c:ProcurementContext) REQUIRE c.id IS UNIQUE",
+            "CREATE CONSTRAINT po_snapshot_name_unique IF NOT EXISTS "
+            "FOR (o:PurchaseOrder) REQUIRE (o.snapshot, o.name) IS UNIQUE",
             "CREATE INDEX item_snapshot_code IF NOT EXISTS FOR (i:Item) ON (i.snapshot, i.code)",
-            "CREATE INDEX po_snapshot_name IF NOT EXISTS "
-            "FOR (o:PurchaseOrder) ON (o.snapshot, o.name)",
             "CREATE INDEX supplier_snapshot_name IF NOT EXISTS "
             "FOR (sup:Supplier) ON (sup.snapshot, sup.name)",
             "CREATE INDEX invoice_snapshot_name IF NOT EXISTS "

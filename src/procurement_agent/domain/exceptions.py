@@ -1,4 +1,4 @@
-"""Classify the purchasing exceptions already stored in ERPNext.
+"""Classify purchasing exceptions from operational graph documents.
 
 Dates and amounts come from the documents. Nothing here calls an LLM.
 """
@@ -11,20 +11,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-OPEN_STATUSES = ("To Receive and Bill", "To Bill", "To Receive")
 _NEED_BY = re.compile(r"need_by:(\d{4}-\d{2}-\d{2})")
 _MONEY_TOLERANCE = 0.01
 _QTY_TOLERANCE = 0.001
-
-
-@dataclass(frozen=True)
-class OpenOrder:
-    name: str
-    supplier: str
-    transaction_date: str
-    status: str
-    per_received: float
-    per_billed: float
 
 
 @dataclass(frozen=True)
@@ -47,26 +36,6 @@ class InvoiceMismatch:
     invoice_rate: float
     order_rate: float
     reasons: tuple[str, ...]
-
-
-def open_orders(orders: list[dict[str, Any]]) -> list[OpenOrder]:
-    selected = [
-        row
-        for row in orders
-        if row.get("status") in OPEN_STATUSES and row.get("docstatus") == 1
-    ]
-    selected.sort(key=lambda row: (row.get("status") or "", row.get("name") or ""))
-    return [
-        OpenOrder(
-            name=row["name"],
-            supplier=row.get("supplier") or "",
-            transaction_date=_as_text(row.get("transaction_date")),
-            status=row["status"],
-            per_received=float(row.get("per_received") or 0),
-            per_billed=float(row.get("per_billed") or 0),
-        )
-        for row in selected
-    ]
 
 
 def supplier_performance(
@@ -171,7 +140,3 @@ def _as_date(value: object) -> date | None:
     if isinstance(value, date):
         return value
     return date.fromisoformat(str(value)[:10])
-
-
-def _as_text(value: object) -> str:
-    return "" if value is None else str(value)[:10]

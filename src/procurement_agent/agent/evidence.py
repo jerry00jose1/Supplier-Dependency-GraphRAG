@@ -98,7 +98,9 @@ def explain_invoices(
     for row in shown:
         lines.append(_render_row(row))
     lines.append(commentary)
-    lines.append("Figures come from submitted ERPNext documents. No purchase was created.")
+    lines.append(
+        "Figures come from submitted operational graph documents. No purchase was created."
+    )
     return "\n".join(lines)
 
 

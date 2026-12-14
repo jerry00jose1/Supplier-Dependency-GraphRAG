@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable, RunnableLambda
 
 from procurement_agent.agent.model import openai_chat_model
 from procurement_agent.config import get_settings
@@ -21,10 +21,10 @@ from procurement_agent.knowledge_graph.store import GraphSettings
 class EvidenceEcho:
     """Deterministic synthesis stub for retrieval tests, not an LLM quality measurement."""
 
-    def invoke(self, messages: Any) -> AIMessage:
-        payload = json.loads(messages[-1].content)
-        return AIMessage(
-            content=json.dumps(
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
+        def respond(messages: Any) -> Any:
+            payload = json.loads(messages[-1].content)
+            return schema.model_validate(
                 {
                     "statements": [
                         {"text": e["facts"].get("assessment", e["kind"]), "citations": [e["id"]]}
@@ -32,7 +32,8 @@ class EvidenceEcho:
                     ]
                 }
             )
-        )
+
+        return RunnableLambda(respond)
 
 
 def cases() -> list[dict[str, Any]]:

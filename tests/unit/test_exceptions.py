@@ -1,43 +1,7 @@
 from procurement_agent.domain.exceptions import (
     invoice_mismatches,
-    open_orders,
     supplier_performance,
 )
-
-
-def test_open_orders_keep_only_outstanding_submitted_documents() -> None:
-    rows = open_orders(
-        [
-            {
-                "name": "PO-1",
-                "supplier": "A",
-                "transaction_date": "2024-01-01",
-                "status": "To Bill",
-                "docstatus": 1,
-                "per_received": 100,
-                "per_billed": 0,
-            },
-            {
-                "name": "PO-2",
-                "supplier": "A",
-                "transaction_date": "2024-01-02",
-                "status": "Completed",
-                "docstatus": 1,
-                "per_received": 100,
-                "per_billed": 100,
-            },
-            {
-                "name": "PO-3",
-                "supplier": "A",
-                "transaction_date": "2024-01-03",
-                "status": "To Bill",
-                "docstatus": 0,
-                "per_received": 0,
-                "per_billed": 0,
-            },
-        ]
-    )
-    assert [row.name for row in rows] == ["PO-1"]
 
 
 def test_supplier_performance_uses_source_need_by_date() -> None:

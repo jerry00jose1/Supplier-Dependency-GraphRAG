@@ -1,1 +1,1 @@
-"""Procurement facts computed from ERPNext rows."""
+"""Procurement facts computed from operational graph rows."""

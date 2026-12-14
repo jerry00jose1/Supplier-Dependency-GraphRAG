@@ -92,20 +92,14 @@ that anything was purchased, approved, or written to ERP. Avoid Slack mentions a
 
 
 def _json_call(model: Any, rules: str, schema: type[BaseModel], payload: dict[str, Any]) -> Any:
-    result = model.invoke(
+    reader = model.with_structured_output(schema, method="json_schema", strict=True)
+    result = reader.invoke(
         [
-            SystemMessage(
-                content=rules + "\nJSON schema:\n" + json.dumps(schema.model_json_schema())
-            ),
+            SystemMessage(content=rules),
             HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
         ]
     )
-    content = result.content
-    if not isinstance(content, str):
-        raise ValueError("Expected JSON text from model")
-    if content.strip().startswith("```"):
-        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
-    return schema.model_validate_json(content)
+    return schema.model_validate(result)
 
 
 def normalize(text: str) -> str:

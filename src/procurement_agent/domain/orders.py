@@ -37,8 +37,7 @@ class DraftPurchaseOrder(BaseModel):
     items: list[PurchaseOrderLine] = Field(min_length=1)
 
     def line_total(self) -> float:
-        line = self.items[0]
-        return line.qty * line.rate
+        return sum(line.qty * line.rate for line in self.items)
 
     def canonical_json(self) -> str:
         return json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
@@ -68,16 +67,12 @@ class StoredProposal:
     status: str
     payload: DraftPurchaseOrder
     payload_hash: str
-    approved_by: str | None
     erp_document_name: str | None
-    slack_channel: str | None
-    slack_ts: str | None
 
 
 @dataclass(frozen=True)
 class FiledPurchase:
     stored: StoredProposal
-    posted_anew: bool
     notice: str | None = None
 
 
@@ -186,7 +181,13 @@ class OrderVault(Protocol):
 
     def save_conversation(self, conversation_id: str, state_json: str) -> None: ...
 
-    def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal: ...
+    def stage(
+        self,
+        idempotency_key: str,
+        order: DraftPurchaseOrder,
+        *,
+        conversation: tuple[str, str] | None = None,
+    ) -> StoredProposal: ...
 
 
 class InMemoryVault:
@@ -203,9 +204,17 @@ class InMemoryVault:
     def save_conversation(self, conversation_id: str, state_json: str) -> None:
         self.conversations[conversation_id] = state_json
 
-    def stage(self, idempotency_key: str, order: DraftPurchaseOrder) -> StoredProposal:
+    def stage(
+        self,
+        idempotency_key: str,
+        order: DraftPurchaseOrder,
+        *,
+        conversation: tuple[str, str] | None = None,
+    ) -> StoredProposal:
         if not idempotency_key.strip():
             raise ValueError("A stable event or request identifier is required")
+        if conversation is not None:
+            self.conversations[conversation[0]] = conversation[1]
         existing = self.by_key.get(idempotency_key)
         if existing is not None:
             return existing
@@ -216,10 +225,7 @@ class InMemoryVault:
             status="executed",
             payload=order,
             payload_hash=order.fingerprint(),
-            approved_by=None,
             erp_document_name=name,
-            slack_channel=None,
-            slack_ts=None,
         )
         self.orders[name] = stored
         self.by_key[idempotency_key] = stored

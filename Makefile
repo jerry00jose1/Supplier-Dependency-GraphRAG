@@ -67,7 +67,3 @@ graph-eval:
 
 graph-slack-check:
 	$(UV) run --locked python -m procurement_agent.knowledge_graph.slack --check
-
-.PHONY: graph-sync
-graph-sync:
-	$(UV) run --locked python -m procurement_agent.knowledge_graph.erp_sync
